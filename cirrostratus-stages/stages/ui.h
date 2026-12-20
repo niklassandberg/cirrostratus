@@ -43,6 +43,7 @@ const int32_t kLongPressDurationForMultiModeToggle = 5000;
 const int32_t kDiscreteStateBrightDur = 4000;
 const int32_t kDiscreteStateBlinkDur = 120;
 const uint32_t kDiscreteStatePreBlinkDur = 30;
+const int32_t kSaveBlinkMs = 120;
 
 namespace stages {
 
@@ -52,13 +53,14 @@ enum UiMode {
 };
 
 class ChainState;
+class EnvelopeMode;
 
 class Ui {
  public:
   Ui() { }
   ~Ui() { }
 
-  void Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader);
+  void Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader, EnvelopeMode* eg_mode);
   void Poll();
   void DoEvents();
 
@@ -161,9 +163,12 @@ class Ui {
   volatile uint8_t dobbel_load_;    // 96 = all of the chip's time
   int32_t load_hold_;               // buttons 5 and 6 held together, ms
 
+  int32_t save_blink_counter_ = 0;
+
   Settings* settings_;
   ChainState* chain_state_;
   CvReader* cv_reader_;
+  EnvelopeMode* eg_mode_;
 
   bool dirty_;
 

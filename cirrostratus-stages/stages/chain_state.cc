@@ -892,7 +892,7 @@ void ChainState::HandleRequest(Settings* settings) {
     link_flash_mask_ = flash;
     link_flash_red_ = request_.request == REQUEST_UNLINK;
     ++link_flash_id_;
-    settings->SaveState();
+    settings->SaveStateWithDebounce();
     request_.request = REQUEST_NONE;
     return;
   }
@@ -957,7 +957,7 @@ void ChainState::HandleRequest(Settings* settings) {
   }
 
   if (dirty) {
-    settings->SaveState();
+    settings->SaveStateWithDebounce();
   }
 }
 

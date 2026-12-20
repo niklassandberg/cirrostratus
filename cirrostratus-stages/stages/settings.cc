@@ -60,6 +60,13 @@ bool Settings::Init() {
   
   state_.color_blind = 0;
   state_.multimode = (uint8_t) MULTI_MODE_STAGES;
+
+  for (size_t i = 0; i< kNumChannels; ++i) {
+    fill(
+        &state_.independent_eg_state[i][0],
+        &state_.independent_eg_state[i][kNumChannels],
+        0);
+  }
   
   bool success = chunk_storage_.Init(&persistent_data_, &state_);
 
@@ -89,8 +96,19 @@ void Settings::SavePersistentData() {
   chunk_storage_.SavePersistentData();
 }
 
-void Settings::SaveState() {
-  chunk_storage_.SaveState();
+void Settings::SaveStateWithDebounce() {
+  save_counter_ = kSaveDebounceMs;
+}
+
+bool Settings::PollSave() {
+  if (save_counter_ > 0) {
+    save_counter_--;
+    if (save_counter_ == 0) {
+      chunk_storage_.SaveState();
+      return true;
+    }
+  }
+  return false;
 }
 
 void Settings::SaveDobbel() {

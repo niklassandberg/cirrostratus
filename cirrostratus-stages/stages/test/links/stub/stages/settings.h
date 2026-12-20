@@ -24,8 +24,12 @@ inline bool is_sync_lfo_config(uint16_t c) {
 
 struct State {
   uint16_t segment_configuration[kNumChannels];
-  uint8_t color_blind;
-  uint8_t multimode;
+  uint8_t color_blind : 1;
+  uint8_t multimode : 3;
+  uint8_t : 0;
+  uint8_t independent_eg_looping : kNumChannels;
+  uint8_t : 0;
+  uint8_t independent_eg_state[kNumChannels][12];
 };
 
 class Settings {
@@ -33,7 +37,7 @@ class Settings {
   Settings() : saves(0) { memset(&state_, 0, sizeof(state_)); }
   State* mutable_state() { return &state_; }
   const State& state() const { return state_; }
-  void SaveState() { ++saves; }
+  void SaveStateWithDebounce() { ++saves; }
   inline bool in_seg_gen_mode() const {
     return state_.multimode == MULTI_MODE_STAGES
       || state_.multimode == MULTI_MODE_STAGES_ADVANCED

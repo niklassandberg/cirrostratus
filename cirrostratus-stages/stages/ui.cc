@@ -26,13 +26,14 @@
 //
 // User interface
 
-#include "stages/ui.h"
-#include "stages/chain_state.h"
-
 #include <algorithm>
 
+#include "stages/chain_state.h"
 #include "stages/drivers/leds.h"
+#include "stages/envelope_mode.h"
 #include "stages/settings.h"
+#include "stages/ui.h"
+
 #include "stmlib/system/system_clock.h"
 
 using namespace std;
@@ -47,7 +48,7 @@ const MultiMode Ui::multimodes_[6] = {
   MULTI_MODE_STAGES, // Mode enabled by long pressing the left-most button
   MULTI_MODE_STAGES_ADVANCED,
   MULTI_MODE_STAGES_SLOW_LFO,
-  MULTI_MODE_SIX_EG,
+  MULTI_MODE_SIX_IDENTICAL_EGS,  // hold again while in it: six independent EGs
   MULTI_MODE_OUROBOROS,  // hold again while in Ouroboros: Ouroboros alternate
   MULTI_MODE_DOBBEL, // Cirrostratus Stages: long press the right-most button
 };
@@ -60,7 +61,7 @@ const LedColor Ui::palette_[4] = {
   LED_COLOR_OFF,
 };
 
-void Ui::Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader) {
+void Ui::Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader, EnvelopeMode* eg_mode) {
   leds_.Init();
   switches_.Init();
 
@@ -72,6 +73,7 @@ void Ui::Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader) 
   mode_ = UI_MODE_NORMAL;
   chain_state_ = chain_state;
   cv_reader_ = cv_reader;
+  eg_mode_ = eg_mode;
   last_link_flash_id_ = chain_state->link_flash_id();
   link_flash_start_ = 0;
   link_flashing_ = false;
@@ -83,7 +85,7 @@ void Ui::Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader) 
     } else {
       state->color_blind = 1;
     }
-    settings_->SaveState();
+    settings_->SaveStateWithDebounce();
   }
 
   fill(&slider_led_counter_[0], &slider_led_counter_[kNumLEDs], 0);
@@ -146,7 +148,7 @@ void Ui::Poll() {
         uint16_t old_flags = seg_config[i];
 
         if (changing_slider_prop_ >> i & 1 // in the middle of change, so keep changing
-            || fabs(slider - locked_slider) > 0.05f) {
+            || fabsf(slider - locked_slider) > 0.05f) {
 
           changing_slider_prop_ |= 1 << i;
 
@@ -286,7 +288,7 @@ void Ui::Poll() {
   }
   if (!pressed && dirty_) {
     dirty_ = false;
-    settings_->SaveState();
+    settings_->SaveStateWithDebounce();
   }
 
   if (settings_->in_ouroboros_mode()) {
@@ -303,13 +305,13 @@ void Ui::Poll() {
         if (press_time_[i] > kLongPressDuration) { // Long-press
           if (press_time_[i] < kLongPressDurationForMultiModeToggle) { // But not long enough for multi-mode toggle
             s->segment_configuration[i] ^= 0b01000000; // Toggle waveshape MSB
-            settings_->SaveState();
+            settings_->SaveStateWithDebounce();
           }
         } else if (press_time_[i] > 0) {
           uint8_t type_bits = (s->segment_configuration[i] & 0b00110000) >> 4; // Get current waveshape LSB number
           s->segment_configuration[i] &= ~0b00110000; // Reset waveshape LSB bits
           s->segment_configuration[i] |= (((type_bits + 1) % 3) << 4); // Cycle through 0,1,2 and set LSB bits
-          settings_->SaveState();
+          settings_->SaveStateWithDebounce();
         }
         press_time_[i] = 0;
       }
@@ -340,6 +342,9 @@ void Ui::Poll() {
       }
     }
   }
+  if (settings_->PollSave()) {
+    save_blink_counter_ = kSaveBlinkMs;
+  }
 }
 
 void Ui::MultiModeToggle(const uint8_t i) {
@@ -353,14 +358,20 @@ void Ui::MultiModeToggle(const uint8_t i) {
       state->multimode == MULTI_MODE_OUROBOROS) {
     target = MULTI_MODE_OUROBOROS_ALTERNATE;
   }
+  // Likewise six independent EGs share the six identical EGs button.
+  if (multimodes_[i] == MULTI_MODE_SIX_IDENTICAL_EGS &&
+      state->multimode == MULTI_MODE_SIX_IDENTICAL_EGS) {
+    target = MULTI_MODE_SIX_INDEPENDENT_EGS;
+  }
   if (state->multimode != target) {
     for (int j = 0; j < kNumSwitches; ++j) {
       press_time_[j] = -1; // Don't consider Ouroboros button presses while changing mode
     }
     chain_state_->SuspendSwitches(); // Don't consider chain button presses while changing mode
     state->multimode = target;
-    settings_->SaveState();
+    settings_->SaveStateWithDebounce();
     chain_state_->start_reinit();
+    eg_mode_->ReInit();
   }
 }
 
@@ -386,7 +397,9 @@ void Ui::UpdateLEDs() {
   ChainState::ChainStateStatus status = chain_state_->status();
   const uint32_t ms = system_clock.milliseconds();
 
-  if (mode_ == UI_MODE_FACTORY_TEST) {
+  if (save_blink_counter_ > 0 ) {
+    save_blink_counter_--; // LEDs already cleared, so don't need to do anything
+  } else if (mode_ == UI_MODE_FACTORY_TEST) {
 
     size_t counter = (ms >> 8) % 3;
     for (size_t i = 0; i < kNumChannels; ++i) {
@@ -562,9 +575,10 @@ void Ui::UpdateLEDs() {
 
       UpdateDobbelLEDs(ms);
 
-    } else if (multimode == MULTI_MODE_SIX_EG) {
+    } else if (multimode == MULTI_MODE_SIX_IDENTICAL_EGS ||
+               multimode == MULTI_MODE_SIX_INDEPENDENT_EGS) {
 
-      // LEDs update for 6EG mode
+      // LEDs update for 6EG and 6IEG modes
       for (size_t i = 0; i < kNumChannels; ++i) {
         leds_.set(LED_GROUP_UI + i, led_color_[i]);
         leds_.set(LED_GROUP_SLIDER + i, slider_led_counter_[i] ? LED_COLOR_GREEN : LED_COLOR_OFF);

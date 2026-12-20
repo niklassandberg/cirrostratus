@@ -1,16 +1,18 @@
 #ifndef STAGES_6EG_ENVELOPE_H_
 #define STAGES_6EG_ENVELOPE_H_
 
+#include <inttypes.h>
+
 namespace stages {
 
 enum EnvelopeStage {
-  IDLE,
-  DELAY,
-  ATTACK,
-  HOLD,
-  DECAY,
-  SUSTAIN,
-  RELEASE
+  IDLE = 0,
+  DELAY = 1,
+  ATTACK = 2,
+  HOLD = 3,
+  DECAY = 4,
+  SUSTAIN = 5,
+  RELEASE = 6
 };
 
 class Envelope {
@@ -22,58 +24,57 @@ class Envelope {
     
     void Init();
     
-    inline void SetDelayLength  (float f) { SetStageLength(f, &delayLength  ); };
-    inline void SetAttackLength (float f) { SetStageLength(f, &attackLength ); };
-    inline void SetHoldLength   (float f) { SetStageLength(f, &holdLength   ); };
-    inline void SetDecayLength  (float f) { SetStageLength(f, &decayLength  ); };
-    inline void SetSustainLevel (float f) { sustainLevel = f - 0.001f;         };
-    inline void SetReleaseLength(float f) { SetStageLength(f, &releaseLength); };
+    inline void SetDelayLength  (float f) { SetStageLength(f, DELAY  ); };
+    inline void SetAttackLength (float f) { SetStageLength(f, ATTACK ); };
+    inline void SetHoldLength   (float f) { SetStageLength(f, HOLD   ); };
+    inline void SetDecayLength  (float f) { SetStageLength(f, DECAY  ); };
+    inline void SetSustainLevel (float f) { sustainLevel = f - 0.001f;  };
+    // Sets minimum sustain time
+    inline void SetSustainLength(float f) { SetStageLength(f, SUSTAIN); };
+    inline void SetReleaseLength(float f) { SetStageLength(f, RELEASE); };
     
     inline void SetAttackCurve (float f) { SetStageCurve(f, &attackCurve);  };
     inline void SetDecayCurve  (float f) { SetStageCurve(f, &decayCurve);   };
     inline void SetReleaseCurve(float f) { SetStageCurve(f, &releaseCurve); };
-    
-    inline bool HasDelay  () { return HasStageLength(&delayLength  ); };
-    inline bool HasAttack () { return HasStageLength(&attackLength ); };
-    inline bool HasHold   () { return HasStageLength(&holdLength   ); };
-    inline bool HasDecay  () { return HasStageLength(&decayLength  ); };
-    inline bool HasSustain() { return sustainLevel > 0.001f;          };
-    inline bool HasRelease() { return HasStageLength(&releaseLength); };
+
+    inline void SetLooping(bool l) { loop = l; }
+
+    inline bool HasDelay  () { return HasStage(DELAY  ); };
+    inline bool HasAttack () { return HasStage(ATTACK ); };
+    inline bool HasHold   () { return HasStage(HOLD   ); };
+    inline bool HasDecay  () { return HasStage(DECAY  ); };
+    inline bool HasSustain() { return sustainLevel > 0.001f; };
+    inline bool HasMinSustain() { return HasStage(SUSTAIN); };
+    inline bool HasRelease() { return HasStage(RELEASE); };
+    inline bool IsLooping() { return loop; }
     
     inline EnvelopeStage CurrentStage() { return stage; }
     
-    void Gate(bool high);
-    
-    float Value();
-	
+    float Value(bool gate_high);
+
   private:
     
     EnvelopeStage stage;
-    long stageTime;
+    float phase;
     float stageStartValue;
     
-    long delayLength;
-    long attackLength;
-    long holdLength;
-    long decayLength;
+    float phaseIncrement[7];  // indexed by EnvelopeStage enum: IDLE, DELAY, ATTACK, HOLD, DECAY, SUSTAIN, RELEASE
     float sustainLevel;
-    long releaseLength;
     
     float attackCurve;
     float decayCurve;
     float releaseCurve;
     
     bool gate;
+    bool loop;
     float value;
   
     void SetStage(EnvelopeStage stage);
-    void SetStageLength(float f, long *field);
+    void SetStageLength(float f, EnvelopeStage stage);
     void SetStageCurve(float f, float *field);
-    bool HasStageLength(long *field);
+    bool HasStage(EnvelopeStage stage);
     
-    float Interpolate(float from, float to, long time, long length, float curve = 0.5f);
-    float WarpPhase(float t, float curve);
-    
+    float Interpolate(float from, float to, float phase, float curve = 0.5f);
 };
 
 }

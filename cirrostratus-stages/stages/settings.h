@@ -38,6 +38,8 @@
 
 namespace stages {
 
+const int kSaveDebounceMs = 1000;
+
 struct ChannelCalibrationData {
   float adc_offset;
   float adc_scale;
@@ -88,15 +90,53 @@ inline bool is_sync_lfo_config(uint16_t c) {
   return (c & kFollowBit) && (c & 0x03) == kSyncLfoType;
 }
 const uint16_t kLinkBit = 0x8000;
+// Independent EGs state is 12 bytes per envelope (there is one envelope per
+// channel). Each pair of bytes corresponds to slider and pot values. three of
+// the bytes are not used but are kept as padding to keep the bytes in pairs.
+// - byte 0: delay length
+// - byte 1: -- padding --
+// - byte 2: attack length
+// - byte 3: attack curve
+// - byte 4: hold length
+// - byte 5: -- padding --
+// - byte 6: decay length
+// - byte 7: decay curve
+// - byte 8: sustain level
+// - byte 9: min sustain length
+// - byte 10: release level
+// - byte 11: release curve
+enum IEGParam : uint8_t {
+  IEG_DELAY_LENGTH = 0,
+  IEG_ATTACK_LENGTH = 2,
+  IEG_ATTACK_CURVE = 3,
+  IEG_HOLD_LENGTH = 4,
+  IEG_DECAY_LENGTH = 6,
+  IEG_DECAY_CURVE = 7,
+  IEG_SUSTAIN_LEVEL = 8,
+  IEG_SUSTAIN_LENGTH = 9,
+  IEG_RELEASE_LENGTH = 10,
+  IEG_RELEASE_CURVE = 11,
+};
 
 #define is_bipolar(seg_config) seg_config & 0x08
 
+// Should be okay to use bitfields here as arm uses consistent ordering of
+// fields (first in lowest address)
 struct State {
   uint16_t segment_configuration[kNumChannels];
-  uint8_t color_blind;
-  uint8_t multimode;
-  enum { tag = 0x54415453 };  // STAT
+  uint8_t color_blind : 1;
+  uint8_t multimode : 3;
+  uint8_t : 0;
+  uint8_t independent_eg_looping : kNumChannels;
+  uint8_t : 0;
+  uint8_t independent_eg_state[kNumChannels][12];
+  enum { tag = 0x54415453 }; // STAT
 };
+// ensure padding and alignment are as expected
+static_assert(
+  sizeof(State) == 6 * 2 + 1 + 1 + 12 * 6,
+  "State struct size has changed - this will break saved settings in flash!"
+);
 
 // The last two 2 KB pages of the 256 KB flash. The audio bootloader only
 // erases the pages it writes, so these survive firmware updates as long as the
@@ -112,7 +152,11 @@ class Settings {
   bool Init();
 
   void SavePersistentData();
-  void SaveState();
+  // Schedules a state save after kSaveDebounceMs.
+  void SaveStateWithDebounce();
+  // Saves state if sufficient time has passed since the last change.
+  // Should be called exactly once per sys tick in the sys tick interrupt.
+  bool PollSave();
 
   inline ChannelCalibrationData* mutable_calibration_data(int channel) {
     return &persistent_data_.channel_calibration_data[channel];
@@ -160,6 +204,7 @@ class Settings {
  private:
   PersistentData persistent_data_;
   State state_;
+  int save_counter_ = 0;
 
   stmlib::ChunkStorage<
       0x08004000,

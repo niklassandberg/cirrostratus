@@ -39,7 +39,7 @@
 #include "stages/io_buffer.h"
 #include "stages/oscillator.h"
 #include "stages/resources.h"
-#include "stages/envelope.h"
+#include "stages/envelope_mode.h"
 #include "stages/dobbel.h"
 #include <new>
 #include "stages/segment_generator.h"
@@ -65,7 +65,7 @@ HysteresisQuantizer2 note_quantizer[kNumChannels + kMaxNumSegments];
 SegmentGenerator segment_generator[kNumChannels];
 Oscillator oscillator[kNumChannels];
 IOBuffer io_buffer;
-Envelope eg[kNumChannels];
+EnvelopeMode eg_mode;
 SerialLink left_link;
 SerialLink right_link;
 Settings settings;
@@ -177,75 +177,8 @@ void Process(IOBuffer::Block* block, size_t size) {
   }
 }
 
-void ProcessSixEg(IOBuffer::Block* block, size_t size) {
-
-  // Slider LEDs
-  ui.set_slider_led(0, eg[0].HasDelay  (), 1);
-  ui.set_slider_led(1, eg[0].HasAttack (), 1);
-  ui.set_slider_led(2, eg[0].HasHold   (), 1);
-  ui.set_slider_led(3, eg[0].HasDecay  (), 1);
-  ui.set_slider_led(4, eg[0].HasSustain(), 1);
-  ui.set_slider_led(5, eg[0].HasRelease(), 1);
-
-  // Wait 1sec at boot before checking gates
-  static int egGateWarmTime = 4000;
-  if (egGateWarmTime > 0) egGateWarmTime--;
-
-  for (size_t ch = 0; ch < kNumChannels; ch++) {
-
-    // Set pots params
-    eg[ch].SetAttackCurve (block->pot[1]);
-    eg[ch].SetDecayCurve  (block->pot[3]);
-    eg[ch].SetReleaseCurve(block->pot[5]);
-
-    // Set slider params
-    eg[ch].SetDelayLength  (block->cv_slider[0]);
-    eg[ch].SetAttackLength (block->cv_slider[1]);
-    eg[ch].SetHoldLength   (block->cv_slider[2]);
-    eg[ch].SetDecayLength  (block->cv_slider[3]);
-    eg[ch].SetSustainLevel (block->cv_slider[4]);
-    eg[ch].SetReleaseLength(block->cv_slider[5]);
-
-    // Gate or button?
-    bool gate = ui.switches().pressed(ch);
-    if (!gate && egGateWarmTime == 0 && block->input_patched[ch]) {
-      for (size_t i = 0; i < size; i++) {
-        if (block->input[ch][i] & GATE_FLAG_HIGH) {
-          gate = true;
-          break;
-        }
-      }
-    }
-    eg[ch].Gate(gate);
-    ui.set_led(ch, gate ? LED_COLOR_RED : LED_COLOR_OFF);
-
-    // Compute value and set as output
-    float value = eg[ch].Value();
-    for (size_t i = 0; i < size; i++) {
-      block->output[ch][i] = settings.dac_code(ch, value);
-    }
-
-    // Display current stage
-    switch (eg[ch].CurrentStage()) {
-      case DELAY:
-      case ATTACK:
-      case HOLD:
-      case DECAY:
-        ui.set_led(ch, LED_COLOR_GREEN);
-        break;
-      case SUSTAIN:
-        ui.set_led(ch, LED_COLOR_YELLOW);
-        break;
-      case RELEASE:
-        ui.set_led(ch, LED_COLOR_RED);
-        break;
-      default:
-        ui.set_led(ch, LED_COLOR_OFF);
-        break;
-    }
-
-  }
-
+void ProcessEnvelopes(IOBuffer::Block* block, size_t size) {
+  eg_mode.ProcessEnvelopes(block, size);
 }
 
 const int kNumOuroborosRatios = 11;
@@ -319,7 +252,7 @@ void ProcessOuroboros(IOBuffer::Block* block, size_t size) {
         harmonic_fractional);
     ONE_POLE(
         channel_amplitude[channel],
-        channel == 0 ? 1.0f : std::max(blockAmplitude[channel] - 0.01f, 0.0f),
+        channel == 0 ? 1.0f : fmaxf(blockAmplitude[channel] - 0.01f, 0.0f),
         0.2f);
     const float amplitude = channel_amplitude[channel];
 
@@ -519,9 +452,10 @@ void Init() {
   }
   std::fill(&no_gate[0], &no_gate[kBlockSize], GATE_FLAG_LOW);
 
-  cv_reader.Init(&settings, &chain_state);
-
-  ui.Init(&settings, &chain_state, &cv_reader);
+  cv_reader.Init(&settings);
+  eg_mode.Init(&settings);
+  ui.Init(&settings, &chain_state, &cv_reader, &eg_mode);
+  eg_mode.SetUI(&ui);
 
   if (freshly_baked && !skip_factory_test) {
     factory_test.Start(&settings, &cv_reader, &gate_inputs, &ui);
@@ -557,8 +491,9 @@ int main(void) {
         case MULTI_MODE_DOBBEL:
           io_buffer.Process(&ProcessDobbel);
           break;
-        case MULTI_MODE_SIX_EG:
-          io_buffer.Process(&ProcessSixEg);
+        case MULTI_MODE_SIX_IDENTICAL_EGS:
+        case MULTI_MODE_SIX_INDEPENDENT_EGS:
+          io_buffer.Process(&ProcessEnvelopes);
           break;
         case MULTI_MODE_OUROBOROS:
         case MULTI_MODE_OUROBOROS_ALTERNATE:
