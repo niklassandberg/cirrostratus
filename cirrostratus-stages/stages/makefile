@@ -51,7 +51,41 @@ ifdef FLIPPED
 	TARGET:=$(TARGET)-flipped
 endif
 
+# Flash map: the one place for it. The firmware runs from 0x08008000 (after
+# the bootloader and the Stages settings) up to DOBBEL_STORAGE_START, where
+# Cirrostratus Stages' settings pages start; they run to the end of the flash.
+# The code gets these as defines (settings.h), the linker as a symbol
+# (stages/stages_flash.ld stops a firmware that runs into the pages).
+# "override": a value given on the make command line is ignored. It would not
+# rebuild the objects (make only sees file changes), so an old build could
+# pass the check; change it here, and everything is rebuilt.
+override DOBBEL_STORAGE_START = 0x0803F000
+override DOBBEL_STORAGE_END   = 0x08040000
+PROJECT_CONFIGURATION += \
+	-DDOBBEL_STORAGE_START=$(DOBBEL_STORAGE_START) \
+	-DDOBBEL_STORAGE_END=$(DOBBEL_STORAGE_END)
+
 include stmlib/makefile.inc
+
+LINKER_SCRIPT = stages/stages_flash.ld
+LDFLAGS += -Wl,--defsym=__dobbel_storage_start=$(DOBBEL_STORAGE_START)
+
+# A change of the flash map (or of anything else here) rebuilds everything,
+# so no object keeps an old address.
+$(OBJS): stages/makefile
+$(TARGET_ELF): stages/makefile stages/stages_flash.ld
+
+# How much room is left, after every build.
+all: flash_report
+
+flash_report: $(TARGET_ELF)
+	@end=$$($(NM) $(TARGET_ELF) | awk '$$3 == "_sidata" { print $$1 }'); \
+	data=$$($(SIZE) -A $(TARGET_ELF) | awk '$$1 == ".data" { print $$2 }'); \
+	used=$$((0x$$end + data)); \
+	printf "Flash: firmware ends at 0x%08X, settings pages start at %s: %d bytes free\n" \
+		$$used $(DOBBEL_STORAGE_START) $$(($(DOBBEL_STORAGE_START) - used))
+
+.PHONY: flash_report
 
 # Rule for building the firmware update file
 wav_old:  $(TARGET_BIN)

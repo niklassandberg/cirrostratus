@@ -138,11 +138,24 @@ static_assert(
   "State struct size has changed - this will break saved settings in flash!"
 );
 
-// The last two 2 KB pages of the 256 KB flash. The audio bootloader only
-// erases the pages it writes, so these survive firmware updates as long as the
-// application stays below kDobbelStorageStart (checked by tools/dobbel_check.sh).
-const uint32_t kDobbelStorageStart = 0x0803F000;
-const uint32_t kDobbelStorageEnd = 0x08040000;
+// Cirrostratus Stages' settings pages, at the end of the 256 KB flash. The
+// audio bootloader only erases the pages it writes, so they survive firmware
+// updates as long as the application stays below them. The addresses come
+// from the flash map in stages/makefile, which also gives them to the linker
+// (stages/stages_flash.ld stops a firmware that runs into these pages).
+#if !defined(DOBBEL_STORAGE_START) || !defined(DOBBEL_STORAGE_END)
+#error "DOBBEL_STORAGE_START/END come from the flash map in stages/makefile"
+#endif
+const uint32_t kDobbelStorageStart = DOBBEL_STORAGE_START;
+const uint32_t kDobbelStorageEnd = DOBBEL_STORAGE_END;
+// Whole 2 KB pages (erasing one may not touch the firmware), inside the
+// flash, after the firmware's start.
+static_assert(kDobbelStorageStart % 0x800 == 0 && kDobbelStorageEnd % 0x800 == 0,
+              "Cirrostratus Stages' settings must be whole 2 KB flash pages");
+static_assert(kDobbelStorageStart > 0x08008000 &&
+              kDobbelStorageStart < kDobbelStorageEnd &&
+              kDobbelStorageEnd <= 0x08040000,
+              "Cirrostratus Stages' settings must lie in the flash, after the firmware's start");
 
 class Settings {
  public:
