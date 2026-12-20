@@ -38,6 +38,7 @@
 #include "stages/factory_test.h"
 #include "stages/io_buffer.h"
 #include "stages/oscillator.h"
+#include "stages/voltage_range.h"
 #include "stages/resources.h"
 #include "stages/envelope_mode.h"
 #include "stages/dobbel.h"
@@ -112,6 +113,19 @@ SegmentGenerator::Output out[kBlockSize];
 
 static float note_lp[kNumChannels] = { 0, 0, 0, 0, 0, 0 };
 
+// Voltage range chosen with hold + pot (voltage_range.h). Out of line: flash is
+// tight, and once per channel and block is enough.
+__attribute__((noinline)) static float ChannelVoltageGain(size_t channel) {
+  static_assert(kVoltageRangeFollowBit == kFollowBit, "see voltage_range.h");
+  const dobbel::Config& d = settings.dobbel();
+  return VoltageRangeGainForSegment(
+      settings.state().segment_configuration[channel],
+      d.voltage_range_chosen,
+      d.voltage_range_5v,
+      channel,
+      segment_generator[channel].voltage_range_kind());
+}
+
 void Process(IOBuffer::Block* block, size_t size) {
   chain_state.Update(
       *block,
@@ -171,8 +185,9 @@ void Process(IOBuffer::Block* block, size_t size) {
       ui.set_discrete_change(channel);
     }
 
+    const float gain = ChannelVoltageGain(channel);
     for (size_t i = 0; i < size; ++i) {
-      block->output[channel][i] = settings.dac_code(channel, out[i].value);
+      block->output[channel][i] = settings.dac_code(channel, out[i].value * gain);
     }
   }
 }

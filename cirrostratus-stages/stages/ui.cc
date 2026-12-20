@@ -31,6 +31,7 @@
 #include "stages/chain_state.h"
 #include "stages/drivers/leds.h"
 #include "stages/envelope_mode.h"
+#include "stages/voltage_range.h"
 #include "stages/settings.h"
 #include "stages/ui.h"
 
@@ -100,6 +101,7 @@ void Ui::Init(Settings* settings, ChainState* chain_state, CvReader* cv_reader, 
   }
   dobbel_changed_ = 0;
   dobbel_dirty_ = false;
+  voltage_range_dirty_ = false;
   drift_hold_ = 0;
   drift_flash_ = 0;
   drift_flash_on_ = false;
@@ -112,9 +114,6 @@ void Ui::Poll() {
   UpdateLEDs();
 
   switches_.Debounce();
-
-  MultiMode multimode = (MultiMode) settings_->state().multimode;
-
 
   // Forward presses information to chain state
   ChainState::ChannelBitmask pressed = 0;
@@ -217,18 +216,17 @@ void Ui::Poll() {
           }
         }
 
-        if( !(changing_pot_prop_ >> i & 1) && fabs(pot - locked_pot) > 0.05f) {
-          // This is a toggle, so don't change if we've changed.
+        if (changing_pot_prop_ >> i & 1 || fabs(pot - locked_pot) > 0.05f) {
           changing_pot_prop_ |= 1 << i;
-          switch (multimode) {
-            case MULTI_MODE_STAGES:
-            case MULTI_MODE_STAGES_ADVANCED:
-            case MULTI_MODE_STAGES_SLOW_LFO:
-              // toggle polarity
-              seg_config[i] ^= 0b00001000;
-              break;
-            default:
-              break;
+          if (settings_->in_seg_gen_mode()) {
+            // Voltage range: the pot zone picks 0-8 V, 0-5 V, +-5 V or +-8 V
+            // (voltage_range.h). Bipolar is qiemem's polarity bit.
+            dobbel::Config* d = settings_->mutable_dobbel();
+            if (SetVoltageRangeFromPot(
+                    pot, i, &seg_config[i],
+                    &d->voltage_range_chosen, &d->voltage_range_5v)) {
+              voltage_range_dirty_ = true;
+            }
           }
         }
 
@@ -289,6 +287,10 @@ void Ui::Poll() {
   if (!pressed && dirty_) {
     dirty_ = false;
     settings_->SaveStateWithDebounce();
+  }
+  if (!pressed && voltage_range_dirty_) {
+    voltage_range_dirty_ = false;
+    settings_->SaveDobbel();
   }
 
   if (settings_->in_ouroboros_mode()) {
@@ -543,6 +545,16 @@ void Ui::UpdateLEDs() {
             }
           }
         }
+        if (settings_->in_seg_gen_mode() && (changing_pot_prop_ & (1 << i))) {
+          // Choosing the voltage range (hold + pot): the pulse speed is the
+          // voltage, like the LFO range (slow 8 V, fast 5 V), the colour the
+          // polarity (the segment's colour unipolar, red bipolar).
+          const bool five = (settings_->dobbel().voltage_range_5v >> i) & 1;
+          if (is_bipolar(configuration)) {
+            color = LED_COLOR_RED;
+          }
+          brightness = FadePattern(five ? 2 : 6, 0x08);
+        }
         uint32_t discrete_state_change_dur = ms - discrete_change_time_[i];
 
         if (discrete_state_change_dur <= kDiscreteStateBrightDur) {
@@ -612,7 +624,8 @@ void Ui::UpdateLEDs() {
               ? LED_COLOR_RED
               : LED_COLOR_GREEN;
           leds_.set(LED_GROUP_UI + i, ((t / 150) & 1) ? LED_COLOR_OFF : c);
-        } else if (chain_state_->linked(i)) {
+        } else if (chain_state_->linked(i) &&
+                   !(changing_pot_prop_ & (1 << i))) {
           uint32_t t = ms % 4000;
           if (t < 600) {
             leds_.set(

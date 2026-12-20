@@ -1377,6 +1377,32 @@ void SegmentGenerator::ProcessSyncLFO(
   active_segment_ = 0;
 }
 
+VoltageRangeKind SegmentGenerator::voltage_range_kind() const {
+  // The first ones swing +-5 V when bipolar, the last ones pass the CV input
+  // through (rise and fall slew, attenuverters). Everything else: 8 V.
+  static const ProcessFn kKinds[] = {
+    &SegmentGenerator::ProcessFreeRunningLFO,
+    &SegmentGenerator::ProcessTapLFO,
+    &SegmentGenerator::ProcessFreeRunningRandomLFO,
+    &SegmentGenerator::ProcessTapRandomLFO,
+    &SegmentGenerator::ProcessTuring,
+    &SegmentGenerator::ProcessDoubleScrollAttractor,
+    &SegmentGenerator::ProcessSyncLFO,
+    &SegmentGenerator::ProcessRiseAndFall,
+    &SegmentGenerator::ProcessAttOff,
+    &SegmentGenerator::ProcessAttSampleAndHold,
+  };
+  const size_t kNumBipolar5V = 7;
+  for (size_t i = 0; i < sizeof(kKinds) / sizeof(kKinds[0]); ++i) {
+    if (process_fn_ == kKinds[i]) {
+      return i < kNumBipolar5V
+          ? VOLTAGE_RANGE_KIND_BIPOLAR_5V
+          : VOLTAGE_RANGE_KIND_FOLLOWS_CV;
+    }
+  }
+  return VOLTAGE_RANGE_KIND_8V;
+}
+
 void SegmentGenerator::ProcessSlave(
     const GateFlags* gate_flags, SegmentGenerator::Output* out, size_t size) {
   while (size--) {

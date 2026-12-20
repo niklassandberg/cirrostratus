@@ -54,7 +54,7 @@ python3 tools/qpsk.py decode cirrostratus-stages.wav check.bin    # expect bad=0
 ```
 Add `FLIPPED=1` for the upside-down build.
 
-**Tests** (no hardware): `make -f stages/test/dobbel.mk test` runs the engine on the computer with sanitizers (713 checks): pitch and 1 V/oct, envelope times, ratchets, loop, random rates, ranges and clocked chance, orbit, kin, Turing, logistic, Lorenz, coin, dust, cellular, follower, transient, slew, looper, crush, FM, rider, the wave bank and the oscillators' alias levels; the scales to the cent, hold, comparator, filter, VCA, ring, comb pitch, echo time, every cord, the stair, the weather, Gendy rows, dream drift, and a storm of every type, flavour and option with cords on and the controls thrown.
+**Tests** (no hardware): `make -f stages/test/dobbel.mk test` runs the engine on the computer with sanitizers (713 checks): pitch and 1 V/oct, envelope times, ratchets, loop, random rates, ranges and clocked chance, orbit, kin, Turing, logistic, Lorenz, coin, dust, cellular, follower, transient, slew, looper, crush, FM, rider, the wave bank and the oscillators' alias levels; the scales to the cent, hold, comparator, filter, VCA, ring, comb pitch, echo time, every cord, the stair, the weather, Gendy rows, dream drift, and a storm of every type, flavour and option with cords on and the controls thrown. `make -f stages/test/voltage_range.mk test` checks the [voltage range](#voltage-range) end to end with the real segment generator: every zone on LFOs, steps, random, envelopes, Follow and Sync LFO, measured in volts at the jack.
 
 **CPU:** `tools/bench/run.sh` runs the engine on QEMU's Cortex-M4F and prints instructions per sample for six segments of every flavour (1.3.3: worst 778, six oscillators 403–764, default layout 420; 1.3.2: 1179 and 532). Stages has 2304 cycles per sample, and from flash it needs more than one per instruction; hold buttons 5 and 6 for 1 s and the slider lights show the real load, from the chip's cycle counter. `BENCH_DEFS="-DBENCH_JITTER=0.004f"` adds ADC-like noise to every control, `-DBENCH_POT=1.0f -DBENCH_SLIDER=0.1f` other knob and slider positions; each line also shows the worst block. `tools/bench/profile.sh <type> <flavour>` profiles one layout instruction by instruction (by source line, by function, and the inlined helpers by caller).
 
@@ -69,9 +69,32 @@ Add `FLIPPED=1` for the upside-down build.
 | `stages/dobbel.h/.cc` | the Cirrostratus Stages engine: all types and flavours, hardware-free |
 | `stages/stages.cc` | the mode's process function; the engine lives in the idle segment generators' memory and they are re-initialised when you leave |
 | `stages/settings.h/.cc` | Cirrostratus Stages' settings in their own flash pages (the State chunk keeps its size, so nobody's settings reset) |
-| `stages/ui.cc/.h` | the mode on button 6, Ouroboros alternate on a second hold of button 5, Cirrostratus Stages' buttons and lights |
+| `stages/ui.cc/.h` | the mode on button 6, Ouroboros alternate on a second hold of button 5, Cirrostratus Stages' buttons and lights; hold + pot picks the [voltage range](#voltage-range) in the segment generator modes |
+| `stages/voltage_range.h` | the [voltage range](#voltage-range) of the segment generator modes; applied in `stages.cc`, stored in two spare bytes of Cirrostratus Stages' settings |
 | `stages/modes.h` | `MULTI_MODE_DOBBEL` |
-| `stages/test/dobbel_test.cc`, `tools/bench/`, `tools/manual/` | tests, CPU benchmark, manual |
+| `stages/test/dobbel_test.cc`, `stages/test/unit/test_voltage_range.cc`, `tools/bench/`, `tools/manual/` | tests, CPU benchmark, manual |
+
+## Voltage range
+
+In the three segment generator modes (Stages, Advanced, Slow LFO), every segment has its own voltage range. Hold the segment's button and turn its pot: the pot position picks the range.
+
+| Pot, holding the button | Range |
+|---|---|
+| fully left to 1/4 | 0 to +8 V |
+| 1/4 to 1/2 | 0 to +5 V |
+| 1/2 to 3/4 | -5 to +5 V |
+| 3/4 to fully right | -8 to +8 V |
+
+It replaces qiemem's "wiggle the pot to toggle polarity": the two right-hand zones set the same bipolar bit, so for a ramp envelope they mean "no re-trigger", and for Follow "inverted" (0 to -5 V or 0 to -8 V). The range is stored with the module's settings.
+
+**Lights**, while you hold the button and turn the pot: the pulse speed shows the voltage, like the LFO range (slow 8 V, fast 5 V), the colour the polarity (the segment's colour unipolar, red bipolar). Bipolar keeps qiemem's dim red blink afterwards.
+
+**Good to know:**
+- A segment whose range you never set keeps its type's own range: 0 to 8 V, bipolar -5 to +5 V for LFOs, random and Sync LFO, -8 to +8 V for step and hold. Settings from older firmware sound the same.
+- A group's output follows the range of its leftmost segment.
+- Quantised pitch (step or hold with a scale, the quantised shift register) is never scaled to 5 V, so 1 V/oct stays right. Polarity still works.
+- The bipolar double scroll is off-centre (-4 to +6 V); at -8 to +8 V its top clips at about +8 V.
+- Rise and fall slew and the attenuverters (Advanced mode) work as in qiemem: the voltage range never scales them, its two bipolar zones just switch them as qiemem's toggle did. The slew follows the CV input (bipolar: no rectification). The attenuverter is pot × CV + slider offset: unipolar, pot 0 to 1 and offset 0 to +8 V; bipolar, pot -1 to +1 and offset -8 to +8 V; with nothing patched it puts out the slider's offset.
 
 ## BRIBESTAGES features (unchanged, in their own modes)
 
@@ -87,7 +110,8 @@ Linking works in the three segment generator modes (Stages, Advanced, Slow LFO) 
 | Short press | Changes segment type. The link stays. |
 | Hold 0.5 s, release | Toggles loop (qiemem timing). |
 | Hold 5 s, one button | Mode change, as in qiemem. With two buttons held, mode change is blocked, so a long link gesture can't switch modes by accident. |
-| Hold + slider or pot | qiemem's property changes, unchanged. |
+| Hold + slider | qiemem's property changes, unchanged. |
+| Hold + pot | The segment's [voltage range](#voltage-range). |
 
 **Display:** linked segments do a quick triple yellow flash every 4 seconds, over their normal colours.
 
@@ -115,9 +139,9 @@ Follow works where linking works. In other modes, a stored Follow segment runs a
 | Slider | Release, 5 ms at the bottom to 5 s at the top. |
 | Pot | Attack, instant fully left to 250 ms fully right. |
 | Hold button + move slider | Input gain in four zones, bottom to top: x1, x2, x4, x8. At x1, a 5 V audio peak gives full output. Use x4 or x8 for line-level sources. |
-| Hold button + turn pot | Invert: the envelope goes negative, 0 V down to -8 V. Same gesture as qiemem's bipolar toggle. |
+| Hold button + turn pot | [Voltage range](#voltage-range): 0 to +8 V, 0 to +5 V, or inverted (the envelope goes negative) 0 to -5 V, 0 to -8 V. |
 | Gate jack | High freezes the envelope where it is. Low lets it follow again. |
-| Output | 0 to 8 V, or 0 to -8 V when inverted. |
+| Output | 0 to 8 V, 0 to 5 V, or inverted 0 to -5 V, 0 to -8 V. |
 
 **Lights:**
 - The button light is a level meter: green, then yellow, then red as the input gets louder. With no sound it breathes dim yellow, or dim red when inverted.
@@ -148,9 +172,9 @@ Then link them as usual: hold the first, tap the last. Link first and change the
 | Gate jack, other segments | Ignored. |
 | Slider (plus CV) | Rate against the clock: /32, /16, /8, /6, /4, /3, /2 in the lower half, x1 in the middle, x2, x3, x4, x6, x8, x16, x32 in the upper half. |
 | Pot | Shape, morphing smoothly from sine to triangle to saw (falling) to ramp (rising) to square to random. Random picks a new level every cycle and holds it. |
-| Hold button + turn pot | Bipolar: -5 V to +5 V instead of 0 to 8 V. Same gesture as qiemem's bipolar toggle. |
+| Hold button + turn pot | [Voltage range](#voltage-range): 0 to 8 V, 0 to 5 V, -5 to +5 V or -8 to +8 V. |
 | Hold button + move slider | Phase offset in four zones, bottom to top: 0, 90, 180, 270 degrees. Two LFOs at the same rate, one at 90, give you a quadrature pair. |
-| Output | That segment's LFO: 0 to 8 V, or -5 V to +5 V bipolar. |
+| Output | That segment's LFO, in its voltage range (bipolar -5 to +5 V until you choose one). |
 
 **Clock:**
 - With no clock, or when the clock stops, the LFOs keep going at the last tempo. Before any clock has arrived it's 120 BPM (2 Hz).

@@ -171,6 +171,7 @@ class Ui {
   EnvelopeMode* eg_mode_;
 
   bool dirty_;
+  bool voltage_range_dirty_;  // voltage range chosen: save on release
 
   uint8_t last_link_flash_id_;
   uint32_t link_flash_start_;

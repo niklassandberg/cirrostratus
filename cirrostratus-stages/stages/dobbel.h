@@ -107,7 +107,11 @@ struct Config {
   SegmentConfig segment[kNumSegments];
   uint8_t version;
   uint8_t drift;               // dream drift on
-  uint8_t padding[2];
+  // Not this mode: the voltage range of the segment generator modes (see
+  // voltage_range.h), one bit per segment. These were padding, always 0, so
+  // older settings read as "never chosen".
+  uint8_t voltage_range_chosen;  // set with hold + pot
+  uint8_t voltage_range_5v;      // 5 V, else 8 V
 
   enum { tag = 0x4C424F44 };  // DOBL
 

@@ -41,6 +41,7 @@
 #include "stages/quantizer.h"
 #include "stages/oscillator.h"
 #include "stages/variable_shape_oscillator.h"
+#include "stages/voltage_range.h"
 #include "stages/modes.h"
 
 namespace stages {
@@ -310,6 +311,10 @@ class SegmentGenerator {
       || process_fn_ == &SegmentGenerator::ProcessSyncLFO
     );
   }
+
+  // What this function puts out at full scale, for the voltage range (see
+  // voltage_range.h).
+  VoltageRangeKind voltage_range_kind() const;
 
  private:
   // Process function for the general case.
