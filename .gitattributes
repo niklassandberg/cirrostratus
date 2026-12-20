@@ -1,0 +1,4 @@
+# Shell scripts always get Unix line endings, also when checked out on Windows
+# with core.autocrlf: sh can't run a script with Windows line endings
+# ("set: -: invalid option").
+*.sh text eol=lf
